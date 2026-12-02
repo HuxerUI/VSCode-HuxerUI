@@ -2,7 +2,7 @@
   "name": "huxerui",
   "displayName": "HuxerUI",
   "description": "Create, build, and run HuxerUI projects in Visual Studio Code.",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "publisher": "huxerui",
   "icon": "media/huxerui.png",
   "license": "MIT",
@@ -26,6 +26,8 @@
   "files": [
     "out/**/*.js",
     "media/*",
+    "media/preview/*",
+    "node_modules/ws/**/*",
     "docs/design.md",
     "LICENSE",
     "README.md"
@@ -196,6 +198,26 @@
           "scope": "resource",
           "description": "Exact released SDK version for this project's CMake operations. Leave empty to use the project's selected SDK."
         },
+        "huxerui.preview.hotReload": {
+          "type": "object",
+          "scope": "resource",
+          "additionalProperties": false,
+          "required": [
+            "source",
+            "factory"
+          ],
+          "description": "Optional fixed component for live preview. By default the extension detects the changed component on save.",
+          "properties": {
+            "source": {
+              "type": "string",
+              "description": "Path to the component source relative to the HuxerUI project root."
+            },
+            "factory": {
+              "type": "string",
+              "description": "Qualified name of the no-argument huxerui::View factory in the source file."
+            }
+          }
+        },
         "huxerui.sdkPaths": {
           "type": "array",
           "items": {
@@ -220,6 +242,18 @@
       }
     },
     "taskDefinitions": [
+      {
+        "type": "huxerui-preview-build",
+        "required": [
+          "project"
+        ],
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "The HuxerUI project URI for this live preview build."
+          }
+        }
+      },
       {
         "type": "huxerui",
         "required": [
@@ -311,6 +345,10 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/vscode": "1.96.0",
+    "@types/ws": "^8.18.1",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "ws": "^8.23.0"
   }
 }

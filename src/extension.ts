@@ -250,7 +250,7 @@ async function stopTask(tasks: HuxerTasks): Promise<void> {
 export function activate(context: vscode.ExtensionContext): void {
   const sdkSelection = new SdkSelection(context.globalState, context.globalStorageUri.fsPath);
   const tasks = new HuxerTasks(sdkSelection);
-  const webPreviews = new WebPreviews(sdkSelection, tasks);
+  const webPreviews = new WebPreviews(sdkSelection, tasks, vscode.Uri.joinPath(context.extensionUri, 'media', 'preview').fsPath);
   previews = webPreviews;
   context.subscriptions.push(webPreviews);
   context.subscriptions.push(sdkSelection, tasks, vscode.tasks.registerTaskProvider('huxerui', tasks));

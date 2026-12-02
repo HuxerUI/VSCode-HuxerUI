@@ -66,7 +66,7 @@ export interface PreviewSite {
   html: string;
 }
 
-interface WebApp {
+export interface WebApp {
   target: string;
   artifact: string;
   bundleIdentifier: string;
@@ -215,8 +215,10 @@ export class PreviewBuild {
     }
   }
 
-  async compile(project: Project, sdk: Sdk, tools: WebPreviewToolchain, tasks: HuxerTasks, signal: AbortSignal): Promise<WebApp> {
+  async compile(project: Project, sdk: Sdk, tools: WebPreviewToolchain, tasks: HuxerTasks, signal: AbortSignal,
+                queryCMake = false, variant?: { directory: string; configure: string[] }): Promise<WebApp> {
     const cwd = await fs.realpath((project.preview ?? project.root).fsPath);
+    const build = variant?.directory ?? this.buildDir;
     const run = async (args: string[], step: string) => {
       signal.throwIfAborted();
       const code = await tasks.buildForPreview(project, {
@@ -228,33 +230,60 @@ export class PreviewBuild {
       }
     };
     // CMake file(GENERATE) can leave an obsolete plan when an application is renamed.
-    for (const file of await integrationPlans(this.buildDir)) {
+    for (const file of await integrationPlans(build)) {
       // SDK shells are copied by a custom target and can survive --clean-first.
-      await clearGeneratedEntry(this.buildDir, file);
+      await clearGeneratedEntry(build, file);
       await fs.unlink(file);
     }
     // Generate Embind's invokers at link time so the trusted Webview needs no JS eval.
-    const args = ['-S', cwd, '-B', this.buildDir, '-DCMAKE_BUILD_TYPE=Debug',
+    const args = ['-S', cwd, '-B', build, '-DCMAKE_BUILD_TYPE=Debug',
       '-DCMAKE_EXE_LINKER_FLAGS_DEBUG:STRING=-sDYNAMIC_EXECUTION=0',
       '-DHUXERUI_HOME=' + sdk.root, '-DHUXERUI_ENABLE_LTO=OFF', '-DCMAKE_TOOLCHAIN_FILE=' + tools.toolchainFile];
-    args.push('-G', tools.generator);
-    if (await needsFreshCache(this.buildDir, cwd, sdk, tools)) {
+    args.push('-G', tools.generator, ...(variant?.configure ?? []));
+    if (await needsFreshCache(build, cwd, sdk, tools)) {
       // CMake 3.20 is supported by the SDK and predates --fresh.
-      await fs.unlink(path.join(this.buildDir, 'CMakeCache.txt'));
-      const files = path.join(this.buildDir, 'CMakeFiles');
-      await removeChildDirectory(this.buildDir, files).catch(error => {
+      await fs.unlink(path.join(build, 'CMakeCache.txt'));
+      const files = path.join(build, 'CMakeFiles');
+      await removeChildDirectory(build, files).catch(error => {
         if (error.code !== 'ENOENT') {
           throw error;
         }
       });
     }
+    if (queryCMake) {
+      const query = path.join(build, '.cmake', 'api', 'v1', 'query');
+      await fs.mkdir(query, { recursive: true });
+      await fs.writeFile(path.join(query, 'codemodel-v2'), '');
+    }
     await run(args, 'configuration');
-    const app = await findApp(this.buildDir);
-    await run(['--build', this.buildDir, '--config', 'Debug', '--clean-first', '--target', app.target, '--parallel'], 'build');
+    const app = await findApp(build);
+    await run(['--build', build, '--config', 'Debug', ...(variant ? [] : ['--clean-first']),
+      '--target', app.target, '--parallel'], 'build');
     return app;
   }
 
-  async stage(app: WebApp, revision: number): Promise<PreviewSite> {
+  async cachedDependencies(): Promise<string[]> {
+    const cache = await fs.readFile(path.join(this.buildDir, 'CMakeCache.txt'), 'utf8');
+    const sources = [...cache.matchAll(/^\w+_SOURCE_DIR:[^=]+=(.+)$/gm)].map(match => match[1].trim());
+    return [...cache.matchAll(/^(FETCHCONTENT_SOURCE_DIR_(\w+)):PATH=(.*)$/gm)].flatMap(([, key, name, chosen]) => {
+      const source = chosen.trim() || sources.find(dir => path.basename(dir).toUpperCase() === name + '-SRC');
+      return source ? ['-D' + key + ':PATH=' + source] : [];
+    });
+  }
+
+  async hotDirectories(fingerprint: string): Promise<{ host: string; site: string; side: string }> {
+    const hot = await checkedDirectory(this.buildDir, 'hot-reload');
+    const hosts = await checkedDirectory(hot, 'host');
+    const generation = await fs.mkdtemp(path.join(this.siteDirectory, 'hot-'));
+    return { host: await checkedDirectory(hosts, fingerprint),
+      site: await checkedDirectory(generation, 'site'), side: await checkedDirectory(generation, 'side') };
+  }
+
+  discardHot(directory: string): Promise<void> {
+    return removeChildDirectory(this.siteDirectory, path.dirname(directory));
+  }
+
+  async stage(app: WebApp, revision: number, existingDirectory?: string): Promise<PreviewSite> {
     if (!within(this.buildDir, await fs.realpath(app.artifact))) {
       throw new Error('The Web artifact resolves outside build/live-preview.');
     }
@@ -271,8 +300,8 @@ export class PreviewBuild {
     if (!files.some(file => file.name === wasm) && (await fs.readFile(app.artifact, 'utf8')).includes(wasm)) {
       throw new Error('Missing Web preview output: ' + wasm);
     }
-    const directory = path.join(this.siteDirectory, 'site-' + revision);
-    await fs.mkdir(directory);
+    const directory = existingDirectory ?? path.join(this.siteDirectory, 'site-' + revision);
+    if (!existingDirectory) await fs.mkdir(directory);
     try {
       for (const file of files) {
         await fs.copyFile(path.join(output, file.name), path.join(directory, file.name));
@@ -286,7 +315,7 @@ export class PreviewBuild {
       await fs.writeFile(entryPath, html);
       return { directory, html };
     } catch (error) {
-      await removeChildDirectory(this.siteDirectory, directory);
+      if (!existingDirectory) await removeChildDirectory(this.siteDirectory, directory);
       throw error;
     }
   }

@@ -1,3 +1,4 @@
 /out/
+/build/live-preview/
 /node_modules/
 /*.vsix

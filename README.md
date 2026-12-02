@@ -25,7 +25,30 @@ SDK downloads run the official HuxerUI installer on the workspace host. It verif
 
 To preview a HuxerUI CMake application or Library Preview, open a source file and run **HuxerUI: Open Live Preview**. The extension uses the project's selected SDK and Emscripten toolchain. It builds the saved application in `build/live-preview/` under the project root and opens it beside the editor. When the build does not generate an HTML entry, the extension creates one in the preview output. This also supports projects without `platform/web` whose application and dependencies compile with Emscripten.
 
-For a library, the extension builds `examples/preview` into the library root's `build/live-preview/`. Saving project code or changing a Web resource requests a clean Debug build. After a successful build, the page restarts with its initial state. Saves received during a build queue the latest revision. Compilation errors appear in Problems and the **Build Web Preview** task terminal while the previous page stays available. Close the preview tab to stop rebuilding.
+For a library, the extension builds `examples/preview` into the library root's `build/live-preview/`. A full preview build runs the application's Debug build and restarts the page once it succeeds. Saves received during a build queue the latest revision. Compilation errors appear in Problems and the **Build Web Preview** task terminal while the previous page stays available. Close the preview tab to stop rebuilding.
+
+### Experimental component hot reload
+
+On local Windows x64 with HuxerUI SDK 0.5.0 or 0.5.5 and Emscripten 4.0.19, component hot reload works without a workspace setting. Open **HuxerUI: Open Live Preview** from a C++ file with a no-argument `[[huxerui::composable]]` factory that returns `View`. If the source defines several factories, the editor's cursor can identify the initial component.
+
+On save, the extension compares the current and previous saved source. When the edit is confined to one recognized factory body, the preview follows that component, including a factory in a different file. A compatible patch updates the same Webview and retains compatible state slots and keyed controls. The SDK identifies a state slot using its call site and value type, so moving a state declaration or switching components can change which state is retained.
+
+To pin a specific factory or use a factory outside the automatic convention, set the optional override in the project's `.vscode/settings.json`.
+
+```json
+{
+  "huxerui.preview.hotReload": {
+    "source": "src/counter.cpp",
+    "factory": "demo::Counter"
+  }
+}
+```
+
+The factory must belong to the Web application or Library Preview target and be able to run with the SDK and the project's packaged resources. Saves that affect several factories, declarations or shared code use the full application preview. Resources, unsupported configurations and patch load failures also use the full preview. A component compilation failure leaves the previous frame active. The panel's **Hard Reload** button restarts the preview session and clears accumulated modules and in-memory state. The **HuxerUI Web Preview** output channel shows timing and fallback reasons.
+
+For a compatible custom Web application such as Huxer-Music, the preview also retains the application's HTML entry, startup hooks, and linked Media runtime. Open the source that declares the global `Application`. Edits confined to one annotated component body in that file update the application's root in place. Edits to a different source file or to the application declaration use the full preview.
+
+The dynamic host and patches are built under `build/live-preview/`. This preview uses a compatibility shim for Emscripten 4.0.19 and packages the SDK symbols into a separate host. Application release builds use their regular output.
 
 ## Edit HuxerUI source
 
